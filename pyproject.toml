@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "makehuman-mcp"
+version = "0.1.0"
+description = "MCP server for MakeHuman Community 1.3: AI-driven character modeling (face/body modifiers, assets, camera, screenshot, .mhm I/O, export, plugins)"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=1.2.0,<2",
+]
+
+[project.scripts]
+makehuman-mcp = "makehuman_mcp:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["."]
