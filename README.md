@@ -15,21 +15,30 @@ Claude Code ──stdio(uv + mcp SDK)──> makehuman_mcp 服务器(本项目)
 ```
 
 - 插件源码(本仓库内):`plugin/9_ai_mcp/`(`__init__.py` 配置与启停、`server.py` TCP 线程、`ops.py` 全部 op、`state.py` 共享状态)
-- 配置:`C:\Users\Administrator\Documents\makehuman\v1py3\ai_mcp.cfg`(首次运行自动生成),键:`enabled / host / port / max_width / blender / converter / glb_out_root`
+- 配置:`<用户目录>\Documents\makehuman\v1py3\ai_mcp.cfg`(首次运行自动生成),键:`enabled / host / port / max_width / blender / converter / glb_out_root`
 - 日志:`makehuman.log` 搜关键字 `ai_mcp`
 - 离线单测:`plugin/offline_test.py`(桩 MakeHuman 模块 + 真实 TCP 往返,30 项)
 
-## 已安装位置(本机)
+## 安装
 
-| 项 | 路径 |
-|---|---|
-| 插件(部署) | `F:\Program Files\makehuman-community\makehuman\plugins\9_ai_mcp\` |
-| MCP 项目 | `F:\xwy\IDKWTFFFF\makehuman_mcp\` |
-| MCP 注册 | `C:\Users\Administrator\.claude.json` 顶层 `mcpServers.makehuman`(`uv --directory F:\xwy\IDKWTFFFF\makehuman_mcp run makehuman-mcp`,stdio) |
-| GLB 落点 | `F:\xwy\IDKWTFFFF\1231231\<角色名>\{nc\|c}\*.glb` |
+1. 把 `plugin/9_ai_mcp/` 整目录复制到 MakeHuman 安装目录的 `plugins\` 下
+   (Windows 默认:`C:\Program Files\makehuman-community\makehuman\plugins\`)
+2. 在 MCP 客户端(如 Claude Code)注册本服务器:
 
-改动插件后:改 `plugin/9_ai_mcp/` → 整目录复制到上面部署路径 → 重启 MakeHuman。
-语法门禁:`"F:\Program Files\makehuman-community\Python\python.exe" -m py_compile <文件>`(必须 py3.7 能过,禁 walrus 等 3.8+ 语法)。
+```json
+{
+  "mcpServers": {
+    "makehuman": {
+      "command": "uv",
+      "args": ["--directory", "<本项目路径>", "run", "makehuman-mcp"]
+    }
+  }
+}
+```
+
+- 导出的 GLB 落在 `<用户目录>\Documents\makehuman\v1py3\exports\<角色名>\` 下,可用 `ai_mcp.cfg` 的 `glb_out_root` 改
+- 改动插件后:改 `plugin/9_ai_mcp/` → 整目录复制到部署路径 → 重启 MakeHuman
+- 插件语法门禁:必须 py3.7 能编译(禁 walrus 等 3.8+ 语法),`python -m py_compile <文件>` 验证
 
 ## 工具清单(23 个)
 
@@ -53,8 +62,8 @@ Claude Code ──stdio(uv + mcp SDK)──> makehuman_mcp 服务器(本项目)
 
 ## 对 MakeHuman 本体的一个修复(重要)
 
-`F:\Program Files\makehuman-community\makehuman\lib\glmodule.py` 的 `drawBegin()` 被打了个 3 行补丁
-(原文件备份在同目录 `glmodule.py.bak-ai_mcp`,升级/重装 MakeHuman 后需重打):
+`<MakeHuman 安装目录>\makehuman\lib\glmodule.py` 的 `drawBegin()` 需要打一个 3 行补丁
+(打补丁前备份原文件,升级/重装 MakeHuman 后需重打):
 
 **根因**:1.3.0 alpha 把 3D 视口从 QGLWidget 换成了 QOpenGLWidget(qtui.py `class Canvas(QtWidgets.QOpenGLWidget)`)。Qt 的 2D 绘制引擎与 3D 共享 GL 上下文,合成控件树后会把 `GL_DEPTH_TEST`/深度写入关掉;而 MH 只在 `OnInit()` 里开一次深度状态 → 从第二帧起整个 3D 场景**在没有深度测试的情况下绘制**,渲染优先级高的眼球/牙齿/舌头/头发(prio 5~50)全部盖到人体(prio 0)之上——表现为"眼珠牙舌透脸渲染""头发糊在脸上"(发丝实际在脸平面之后)。
 
@@ -78,7 +87,7 @@ glDepthMask(GL_TRUE)
 ## 开发
 
 ```bash
-cd F:\xwy\IDKWTFFFF\makehuman_mcp
+cd <本项目路径>
 uv run pytest tests/ -q              # MCP 客户端协议单测(8 项)
 uv run python plugin/offline_test.py # 插件离线单测(30 项,需内嵌 py3.7)
 uv run python e2e_check.py           # 端到端(需 MakeHuman 在跑)
