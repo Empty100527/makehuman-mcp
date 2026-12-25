@@ -193,8 +193,13 @@ def get_user_data_dir(env: Optional[Mapping[str, str]] = None) -> Path:
 
 
 def _version_key(path: str) -> tuple:
-    """Natural sort key from the folder name, e.g. 'Blender 5.2' -> (5, 2)."""
-    folder = os.path.basename(os.path.dirname(str(path)))
+    """Natural sort key from the parent folder name, e.g. 'Blender 5.2' -> (5, 2).
+
+    Handles both Windows and POSIX separators so tests and tooling behave the
+    same on every platform.
+    """
+    parts = [part for part in re.split(r"[\\/]+", str(path)) if part]
+    folder = parts[-2] if len(parts) >= 2 else ""
     nums = [int(n) for n in re.findall(r"\d+", folder)]
     return tuple(nums)
 

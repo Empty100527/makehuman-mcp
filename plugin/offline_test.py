@@ -21,6 +21,13 @@ import traceback as tb_mod
 
 import numpy as np
 
+# 测试输出含中文;Windows CI 可能是 cp1252/GBK 控制台,统一用 UTF-8 避免打印崩溃
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+except Exception:
+    pass
+
 PASS = []
 FAIL = []
 
