@@ -1,0 +1,54 @@
+{
+  "model": "makehuman_mcp_demo",
+  "artifacts": {
+    "face_png": {
+      "file": "demo_face.png",
+      "width": 900,
+      "height": 900
+    },
+    "full_body_png": {
+      "file": "demo_full_body.png",
+      "width": 900,
+      "height": 560
+    },
+    "mhm": {
+      "file": "demo_character.mhm",
+      "size_bytes": 1382
+    },
+    "glb": {
+      "file": "demo_character.glb",
+      "size_bytes": 26009168,
+      "size_mb": 24.8
+    }
+  },
+  "plugin_version": "0.2.0",
+  "modifiers_requested": {
+    "head/head-oval": 0.65,
+    "head/head-age-decr|incr": -0.25,
+    "nose/nose-width1-decr|incr": -0.2,
+    "nose/nose-scale-vert-decr|incr": -0.15,
+    "mouth/mouth-scale-horiz-decr|incr": -0.1,
+    "chin/chin-width-decr|incr": -0.25,
+    "chin/chin-height-decr|incr": -0.1
+  },
+  "modifiers_result": {
+    "changed": 7,
+    "errors": {}
+  },
+  "outfit": {
+    "hair": "data/hair\\ponytail01\\ponytail01.mhpxy",
+    "eyes": "data/eyes/high-poly/high-poly.mhpxy",
+    "eyebrows": null,
+    "eyelashes": null,
+    "teeth": null,
+    "tongue": null,
+    "clothes": [
+      "data/clothes\\female_casualsuit01\\female_casualsuit01.mhpxy",
+      "data/clothes\\shoes01\\shoes01.mhpxy"
+    ],
+    "skin": "data\\skins\\young_asian_female\\young_asian_female.mhmat",
+    "posed": false
+  },
+  "model_height_cm": 143.5,
+  "glb_seconds": 7.2
+}
