@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+venv/
+
+# local test output
+tmp_e2e/
+
+# Generated demo binary: reproduce with examples/quickstart/run_demo.py and attach
+# it to GitHub Releases instead of committing ~25 MB to git history.
+examples/quickstart/demo_character.glb
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -9,7 +9,6 @@
 - 相机:inclination 俯仰(度,0=平视,90=顶视),rotation 水平(度,0=正/180=背),
   zoom 0.25..15(1=全身默认),position [x,y,z] 平移钳 ±1
 """
-import os
 import json
 import time
 import base64
@@ -17,11 +16,8 @@ import subprocess
 
 from mcp.server.fastmcp import FastMCP, Image
 
+from . import discovery
 from .client import client, MHError, MHConnectionError
-
-# MakeHuman 启动入口(本机社区版 1.3.0;无 exe,用内嵌 pythonw 跑 wrapper)
-MH_PYTHONW = r"F:\Program Files\makehuman-community\Python\pythonw.exe"
-MH_WRAPPER = r"F:\Program Files\makehuman-community\mhstartwrapper.py"
 
 TIMEOUTS = {
     'ping': 8, 'get_status': 15,
@@ -46,7 +42,9 @@ INSTRUCTIONS = """AI 捏人工作流建议:
 3. mh_camera 定机位 + mh_screenshot 看效果,视觉闭环后 mh_save_model 存档。
 4. 换装/发型/皮肤/姿势走 mh_list_assets + mh_wear_asset。
 5. 成品导出 mh_export(format=glb 自动走 FBX→Blender→GLB 管线)。
-修改不进 MakeHuman 撤销栈(Ctrl+Z 不可回退 AI 的改动),可重置或重载 .mhm 恢复。"""
+修改不进 MakeHuman 撤销栈(Ctrl+Z 不可回退 AI 的改动),可重置或重载 .mhm 恢复。
+连不上 MakeHuman 或导出失败时先调 mh_doctor(本地安装/补丁/配置诊断);首次使用先运行
+`makehuman-mcp install` 部署插件与补丁。"""
 
 
 def _fmt(data):
@@ -66,17 +64,31 @@ def build_mcp() -> FastMCP:
         return _fmt(client.request('get_status', timeout=TIMEOUTS['get_status']))
 
     @mcp.tool()
+    def mh_doctor() -> str:
+        """诊断本地安装与连接(不修改任何东西):MakeHuman 安装目录、插件部署与版本、glmodule.py 深度补丁、ai_mcp.cfg、converter/Blender 路径、AI 桥连通性。连不上 MakeHuman、启动失败或导出 GLB 失败时先调它。"""
+        from .doctor import run_doctor
+
+        return _fmt(run_doctor())
+
+    @mcp.tool()
     def mh_start_makehuman() -> str:
-        """启动 MakeHuman(DETACHED,不随本 MCP 退出)并等 AI 桥就绪(约 10-40 秒)。已在运行时直接返回。仅在连接失败后调用。"""
+        """启动 MakeHuman(DETACHED,不随本 MCP 退出)并等 AI 桥就绪(约 10-40 秒)。已在运行时直接返回。仅在连接失败后调用。自动探测 MakeHuman 安装目录(可用环境变量 MH_MAKEHUMAN_HOME 覆盖)。"""
         try:
             client.request('ping', timeout=TIMEOUTS['ping'])
             return 'MakeHuman AI 服务已在运行,无需启动。'
         except MHError:
             pass
-        if not (os.path.isfile(MH_PYTHONW) and os.path.isfile(MH_WRAPPER)):
-            return ('找不到 MakeHuman(%s 不存在?)。请手动启动 MakeHuman;若装在别处,'
-                    '改 makehuman_mcp/tools.py 顶部的 MH_PYTHONW/MH_WRAPPER。' % MH_PYTHONW)
-        subprocess.Popen([MH_PYTHONW, MH_WRAPPER],
+        home = discovery.find_makehuman_home()
+        if home is None:
+            return ('找不到 MakeHuman 安装目录。请安装 MakeHuman Community 1.3.0,'
+                    '或设置环境变量 MH_MAKEHUMAN_HOME 指向安装目录;也可先运行 '
+                    '`makehuman-mcp doctor` 查看诊断。')
+        pythonw = home / 'Python' / 'pythonw.exe'
+        wrapper = home / 'mhstartwrapper.py'
+        if not (pythonw.is_file() and wrapper.is_file()):
+            return ('MakeHuman 安装目录 %s 不完整(缺 Python\\pythonw.exe 或 mhstartwrapper.py)。'
+                    '请手动启动 MakeHuman,或运行 `makehuman-mcp doctor` 诊断。' % home)
+        subprocess.Popen([str(pythonw), str(wrapper)],
                          creationflags=(subprocess.DETACHED_PROCESS
                                         | subprocess.CREATE_NEW_PROCESS_GROUP))
         for i in range(45):
@@ -89,7 +101,8 @@ def build_mcp() -> FastMCP:
             except MHError:
                 continue
         return ('已拉起 MakeHuman,但 45 秒内 AI 桥未就绪。可能:插件 9_ai_mcp 未部署到'
-                '安装目录 plugins\\,或 ai_mcp.cfg enabled=false。看 makehuman.log 关键字 ai_mcp。')
+                '安装目录 plugins\\,或 ai_mcp.cfg enabled=false。运行 `makehuman-mcp install` '
+                '或 `makehuman-mcp doctor` 检查,看 makehuman.log 关键字 ai_mcp。')
 
     # ------------------------------------------------------------------ 捏脸
 
@@ -275,12 +288,14 @@ def build_mcp() -> FastMCP:
                   out_dir: str = None) -> str:
         """导出当前人形。
 
-        format=glb: FBX→Blender 无头转 GLB(约 30-60 秒/个),默认落
-          F:\\xwy\\IDKWTFFFF\\1231231\\<name>\\c\\c.glb;nc=true 额外导一份白膜
-          (自动卸发脱衣、导完穿回)到 ...\\<name>\\nc\\nc.glb(动画/绑骨用);
-        format=fbx: 直接编程导出 FBX(binary/cm/脚落地);
-        format=obj: 快速 OBJ;
-        out_dir: 覆盖默认输出目录(fbx/obj/glb 都生效)。
+        format=glb: FBX→Blender 无头转 GLB(约 30-60 秒/个,需要 Blender;converter 随插件自带)。
+          默认输出 <glb_out_root>\\<name>\\<tag>\\<tag>.glb,glb_out_root 默认是
+          <MakeHuman 用户数据目录>\\exports\\ai_mcp(可在 ai_mcp.cfg 改);
+          nc=true 额外导一份白膜(自动卸发脱衣、导完穿回)到 ...\\<name>\\nc\\nc.glb
+          (动画/绑骨用),c=true 导带装束的一份;
+        format=fbx: 直接编程导出 FBX(binary/cm/脚落地),默认落 MakeHuman exports 目录;
+        format=obj: 快速 OBJ,默认落 MakeHuman exports 目录;
+        out_dir: 覆盖输出目录(fbx/obj/glb 都生效)。
         """
         params = {'format': format, 'name': name, 'nc': bool(nc), 'c': bool(c)}
         if out_dir:

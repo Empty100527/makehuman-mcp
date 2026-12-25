@@ -30,10 +30,17 @@ class MHConnectionError(MHError):
 
 
 class MHClient(object):
-    def __init__(self, host=DEFAULT_HOST, port=DEFAULT_PORT,
-                 connect_timeout=3.0):
-        self.host = host
-        self.port = port
+    def __init__(self, host=None, port=None, connect_timeout=3.0):
+        # Re-read env at instantiation so changing MH_MCP_HOST/MH_MCP_PORT (or
+        # tests) does not require re-importing the module.
+        env_port = os.environ.get('MH_MCP_PORT')
+        self.host = host if host is not None else os.environ.get('MH_MCP_HOST', DEFAULT_HOST)
+        if port is not None:
+            self.port = int(port)
+        elif env_port:
+            self.port = int(env_port)
+        else:
+            self.port = DEFAULT_PORT
         self.connect_timeout = connect_timeout
         self._sock = None
         self._buf = b''

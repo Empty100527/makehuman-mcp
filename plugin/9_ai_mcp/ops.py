@@ -153,6 +153,7 @@ def op_get_status(params):
             'listening': bool(srv is not None and getattr(srv, 'listening', False)),
             'host': state.CFG.get('host'),
             'port': state.CFG.get('port'),
+            'version': state.PLUGIN_VERSION,
         },
     }
 

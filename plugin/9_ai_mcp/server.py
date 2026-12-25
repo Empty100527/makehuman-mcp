@@ -61,13 +61,19 @@ def convert_glbs(phase):
     """【服务器线程】Blender 无头转换 FBX→GLB(纯 subprocess,不碰 Qt)。
     phase = {'tmpdir', 'jobs': [(tag, fbx)], 'name', 'out_dir'};完事清临时目录。
     """
-    blender = state.CFG.get('blender')
-    converter = state.CFG.get('converter')
-    out_root = phase.get('out_dir') or state.CFG.get('glb_out_root')
-    if not blender or not os.path.isfile(blender):
-        raise RuntimeError('找不到 Blender: %s(改 ai_mcp.cfg 的 blender 键)' % blender)
-    if not converter or not os.path.isfile(converter):
-        raise RuntimeError('找不到转换脚本: %s(改 ai_mcp.cfg 的 converter 键)' % converter)
+    paths = state.resolve_export_paths()
+    blender = paths['blender']
+    converter = paths['converter']
+    out_root = phase.get('out_dir') or paths['glb_out_root']
+    if not blender:
+        configured = state.CFG.get('blender')
+        detail = (' (configured blender not found: %s)' % configured) if configured else ''
+        raise RuntimeError('找不到 Blender%s: 请在 ai_mcp.cfg 设置 blender 或环境变量 '
+                           'MH_MCP_BLENDER,或把 Blender 装到默认目录' % detail)
+    if not converter:
+        raise RuntimeError('找不到转换脚本: 请在 ai_mcp.cfg 设置 converter,'
+                           '或重新运行 `makehuman-mcp install` 部署自带的 '
+                           'fbx2glb_makehuman.py')
     files = []
     try:
         for tag, fbx in phase['jobs']:

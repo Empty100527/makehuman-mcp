@@ -5,7 +5,7 @@
 #   1) 桩掉 mh/log/getpath/core/gui3d 后按 MakeHuman 同款方式导入插件包
 #   2) 真实 TCP 往返:ping / set_modifiers 钳位 / 未知op / 坏json / 半包+粘包
 #   3) 纯逻辑: jsonable 消毒 / 截图降采样 / convert_glbs 前置检查 / run_python
-# 运行: "F:\Program Files\makehuman-community\Python\python.exe" offline_test.py
+# 运行: "<MakeHuman 安装目录>\Python\python.exe" plugin\offline_test.py  (需要 py3.7 兼容)
 # ============================================================================
 import os
 import sys
@@ -18,6 +18,8 @@ import tempfile
 import threading
 import importlib.util
 import traceback as tb_mod
+
+import numpy as np
 
 PASS = []
 FAIL = []
@@ -164,6 +166,15 @@ class FakeHuman(object):
 
     material = property(lambda self: self._mat, lambda self, v: setattr(self, '_mat', v))
 
+    @property
+    def meshData(self):
+        # _face_anchor() 无眼球代理时的兜底:头部前上区质心
+        return types.SimpleNamespace(coord=np.array([
+            [0.0, 0.0, 0.0],
+            [0.0, 1.2, 2.0],
+            [0.0, 1.1, 1.8],
+        ], dtype=float))
+
 
 class FakeCam(object):
     def __init__(self):
@@ -172,6 +183,10 @@ class FakeCam(object):
         self.translation = [0.0, 0.0, 0.0]
         self.limitInclination = True
         self.set_target_calls = []
+        self.focus_calls = []
+
+    def focusOn(self, coord, direction, zoom, animate=False):
+        self.focus_calls.append((list(coord), direction, zoom, animate))
 
     def setRotation(self, r):
         self.rot[0], self.rot[1] = float(r[0]), float(r[1])
@@ -269,6 +284,40 @@ check('jsonable: 深层对象 str 兜底', isinstance(j({'k': object()})['k'], s
 state.load_cfg()
 check('ai_mcp.cfg 自动生成', os.path.isfile(state.CFG_PATH), state.CFG_PATH)
 
+# 0.2.0 导出路径解析:空配置自动解析(自带 converter / 默认输出根目录 / Blender 探测兜底)
+_saved_auto = state._autodetect_blender
+_saved_env_blender = os.environ.pop('MH_MCP_BLENDER', None)
+fake_converter = os.path.join(TMP, 'fake_converter.py')
+open(fake_converter, 'w').close()
+fake_blender = os.path.join(TMP, 'blender.exe')
+open(fake_blender, 'w').close()
+try:
+    state._autodetect_blender = lambda: ''
+    paths = state.resolve_export_paths({'blender': '', 'converter': '', 'glb_out_root': ''})
+    check('converter 默认使用插件自带脚本',
+          paths['converter'] == state.BUNDLED_CONVERTER and os.path.isfile(state.BUNDLED_CONVERTER), paths)
+    check('glb_out_root 默认在用户 exports/ai_mcp',
+          paths['glb_out_root'] == os.path.join(TMP, 'user', 'exports', 'ai_mcp'), paths)
+    check('空配置且无 Blender 时解析为空', paths['blender'] == '', paths)
+    state._autodetect_blender = lambda: fake_blender
+    check('blender 自动探测兜底', state.resolve_blender({'blender': ''}) == fake_blender)
+    state._autodetect_blender = lambda: ''
+    check('blender 有效配置优先于自动探测', state.resolve_blender({'blender': fake_blender}) == fake_blender)
+    os.environ['MH_MCP_BLENDER'] = fake_blender
+    check('MH_MCP_BLENDER 环境变量覆盖配置', state.resolve_blender({'blender': ''}) == fake_blender)
+    os.environ.pop('MH_MCP_BLENDER', None)
+    check('converter 有效配置优先',
+          state.resolve_converter({'converter': fake_converter}) == fake_converter)
+    check('glb_out_root 有效配置优先',
+          state.resolve_glb_out_root({'glb_out_root': os.path.join(TMP, 'out')}) == os.path.join(TMP, 'out'))
+    check('插件版本号存在', bool(state.PLUGIN_VERSION))
+finally:
+    state._autodetect_blender = _saved_auto
+    if _saved_env_blender is not None:
+        os.environ['MH_MCP_BLENDER'] = _saved_env_blender
+    else:
+        os.environ.pop('MH_MCP_BLENDER', None)
+
 # ---------------------------------------------------------------------------
 # 2) 起服务器,真实 TCP 往返
 
@@ -329,7 +378,9 @@ try:
 
     r = c.req({'id': 2, 'op': 'get_status'})
     check('get_status', r.get('ok') and r['data']['height_cm'] == 170.0
-          and r['data']['ai_mcp']['listening'] is True, json.dumps(r, ensure_ascii=False)[:1500])
+          and r['data']['ai_mcp']['listening'] is True
+          and r['data']['ai_mcp'].get('version') == state.PLUGIN_VERSION,
+          json.dumps(r, ensure_ascii=False)[:1500])
 
     # 半包:分 5 片发送 + 粘包:两条请求连发
     r1 = c.req({'id': 3, 'op': 'list_modifiers', 'params': {'limit': 2}}, chunks=5, delay=0.01)
@@ -364,9 +415,13 @@ try:
           G_.app.selectedHuman.applies)
 
     r = c.req({'id': 8, 'op': 'camera_preset', 'params': {'preset': 'face'}})
-    check('camera face 走 setTargetCamera(132)',
-          r.get('ok') and G_.app.modelCamera.set_target_calls[-1][0] == 132
-          and abs(G_.app.modelCamera.set_target_calls[-1][1] - 8.7) < 1e-9, r)
+    focus_calls = G_.app.modelCamera.focus_calls
+    check('camera face 走 focusOn(头部前上区锚点)',
+          r.get('ok') and len(focus_calls) == 1
+          and abs(focus_calls[0][2] - 8.7) < 1e-9
+          and abs(focus_calls[0][0][1] - 1.15) < 1e-9
+          and abs(focus_calls[0][0][2] - 1.9) < 1e-9,
+          {'response': r, 'focus_calls': focus_calls})
 
     r = c.req({'id': 9, 'op': 'camera_preset', 'params': {'preset': 'top'}})
     check('camera top', r.get('ok') and abs(G_.app.modelCamera.rot[0] - 90.0) < 1e-9, r)
@@ -407,9 +462,17 @@ try:
                                                           'nc': False, 'c': False}})
     check('export glb 全 false 报错', r.get('ok') is False, r)
 
+    saved_auto2 = state._autodetect_blender
+    saved_env2 = os.environ.pop('MH_MCP_BLENDER', None)
+    state._autodetect_blender = lambda: ''
     state.CFG['blender'] = os.path.join(TMP, 'no_such_blender.exe')
     r = c.req({'id': 19, 'op': 'export_model', 'params': {'format': 'glb', 'name': 'x', 'c': True}})
     check('convert_glbs 找不到 blender 报错', r.get('ok') is False and 'Blender' in r.get('error', ''), r)
+    state._autodetect_blender = saved_auto2
+    if saved_env2 is not None:
+        os.environ['MH_MCP_BLENDER'] = saved_env2
+    else:
+        os.environ.pop('MH_MCP_BLENDER', None)
 
     c.close()
     time.sleep(0.1)  # 服务器回 accept 循环

@@ -1,14 +1,26 @@
 # -*- coding: utf-8 -*-
 """端到端验证:真实 MakeHuman + 插件 9_ai_mcp,走 MHClient 全链路。
-运行: cd F:\\xwy\\IDKWTFFFF\\makehuman_mcp && uv run python e2e_check.py
+
+运行(需要 MakeHuman 已启动并加载 9_ai_mcp 插件):
+    uv run python e2e_check.py [--out-dir DIR]
+
+截图默认写到系统临时目录的 mh_e2e_* 下,完成后打印路径。
 """
+import argparse
 import base64
 import json
+import os
 import sys
+import tempfile
 
 from makehuman_mcp.client import client, MHError
 
-OUT_PNG = r"F:\xwy\IDKWTFFFF\lifeafter\renders\ai_mcp_e2e"
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='End-to-end check against a running MakeHuman + 9_ai_mcp')
+    parser.add_argument('--out-dir', default=None,
+                        help='directory for the two screenshots (default: a new temp directory)')
+    return parser.parse_args(argv)
 
 
 def step(name, fn):
@@ -28,7 +40,14 @@ def save_png(data, path):
     print('   saved: %s (%dx%d)' % (path, data['width'], data['height']), flush=True)
 
 
-def main():
+def main(argv=None):
+    args = parse_args(argv)
+    out_dir = args.out_dir or tempfile.mkdtemp(prefix='mh_e2e_')
+    if not os.path.isdir(out_dir):
+        os.makedirs(out_dir)
+    out_png = os.path.join(out_dir, 'ai_mcp_e2e')
+    print('screenshots ->', out_dir, flush=True)
+
     step('ping', lambda: client.request('ping'))
     st = step('get_status', lambda: client.request('get_status'))
     if st is None:
@@ -51,16 +70,17 @@ def main():
     step('camera face', lambda: client.request('camera_preset', {'preset': 'face'}))
     shot = step('screenshot face', lambda: client.request('screenshot', {'max_width': 900}))
     if shot:
-        save_png(shot, OUT_PNG + '_face.png')
+        save_png(shot, out_png + '_face.png')
 
-    step('load_model test.mhm', lambda: client.request('load_model', {'name': 'test'}))
+    step('save checkpoint ai_e2e', lambda: client.request('save_model', {'name': 'ai_e2e'}))
+    step('load_model ai_e2e', lambda: client.request('load_model', {'name': 'ai_e2e'}))
     outfit = step('get_outfit', lambda: client.request('get_outfit'))
     step('camera full-body',
          lambda: client.request('camera_preset', {'preset': 'full-body'}))
     shot2 = step('screenshot full-body',
                  lambda: client.request('screenshot', {'max_width': 900}))
     if shot2:
-        save_png(shot2, OUT_PNG + '_body.png')
+        save_png(shot2, out_png + '_body.png')
 
     if outfit and outfit.get('hair'):
         cur = outfit['hair']
