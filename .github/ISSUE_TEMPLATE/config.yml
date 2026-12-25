@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation & troubleshooting guide
+    url: https://github.com/Empty100527/makehuman-mcp#troubleshooting
+    about: Doctor output, bridge issues, depth patch, Blender/GLB export and other common problems.
+  - name: Report a security vulnerability
+    url: https://github.com/Empty100527/makehuman-mcp/security/advisories/new
+    about: Please report security issues privately, not as public issues.

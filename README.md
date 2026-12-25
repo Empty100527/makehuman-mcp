@@ -1,94 +1,354 @@
-# MakeHuman AI 捏人 MCP
+# makehuman-mcp
 
-让 Claude Code 通过 MCP 直接操控 MakeHuman Community 1.3.0:捏脸/改体型、换发型服装皮肤姿势、控制相机、截图回传给 AI 看、存取 .mhm、走 FBX→Blender→GLB 导出管线、加载插件、以及 `run_python` 逃生舱。
+[![CI](https://github.com/Empty100527/makehuman-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Empty100527/makehuman-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](pyproject.toml)
+[![Platform: Windows](https://img.shields.io/badge/Platform-Windows-lightgrey.svg)](#requirements)
 
-## 架构
+**Let AI agents build 3D characters in MakeHuman Community 1.3 through the Model Context Protocol (MCP).**
+Shape face and body with MakeHuman's own modifiers, dress the character, control the camera, look at real viewport screenshots, save `.mhm` models and export OBJ / FBX / GLB — all from an MCP client such as Claude Code, Codex, Cursor or any other stdio MCP host.
+
+<p>
+  <img src="examples/quickstart/demo_full_body.png" width="49%" alt="Demo character, full body, rendered in MakeHuman 1.3 viewport">
+  <img src="examples/quickstart/demo_face.png" width="49%" alt="Demo character, face close-up, rendered in MakeHuman 1.3 viewport">
+</p>
+
+*Real viewport screenshots from `examples/quickstart/run_demo.py` (MakeHuman Community 1.3.0 + plugin 0.2.0). The `.mhm` source is in [examples/quickstart/](examples/quickstart/).*
+
+[中文说明 / Chinese README](README.zh-CN.md)
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Register the MCP server](#register-the-mcp-server)
+- [Configuration](#configuration)
+- [Tools (24)](#tools-24)
+- [Quickstart example](#quickstart-example)
+- [The MakeHuman depth-buffer patch](#the-makehuman-depth-buffer-patch)
+- [Troubleshooting](#troubleshooting)
+- [Security](#security)
+- [Development](#development)
+- [Project layout](#project-layout)
+- [Roadmap & contributing](#roadmap--contributing)
+- [License](#license)
+
+## What it does
+
+MakeHuman has no official headless modelling API or MCP server. `makehuman-mcp` is a two-part bridge:
+
+- a **MCP server** (`makehuman_mcp/`, Python 3.11+) that exposes 24 MCP tools (`mh_*`);
+- a **MakeHuman plugin** (`plugin/9_ai_mcp/`, Python 3.7 stdlib only) that runs inside MakeHuman and executes every operation on the Qt main thread.
 
 ```
-Claude Code ──stdio(uv + mcp SDK)──> makehuman_mcp 服务器(本项目)
-                                       │ NDJSON over TCP 127.0.0.1:12346
-                                       v
-     插件 9_ai_mcp(MakeHuman 安装目录 plugins\,py3.7 纯标准库)
-                                       │ mh.callAsyncThread → Qt 主线程执行,Event 同步等结果
-                                       v
-     MakeHuman 主线程(human / modelCamera / grabScreen / 导出)
+MCP client (Claude Code / Codex / Cursor / ...)
+        │  stdio (MCP)
+        ▼
+makehuman_mcp server (this repo)
+        │  NDJSON over TCP 127.0.0.1:12346
+        ▼
+9_ai_mcp plugin inside MakeHuman
+        │  mh.callAsyncThread → Qt main thread
+        ▼
+MakeHuman: human / modelCamera / grabScreen / exporters
 ```
 
-- 插件源码(本仓库内):`plugin/9_ai_mcp/`(`__init__.py` 配置与启停、`server.py` TCP 线程、`ops.py` 全部 op、`state.py` 共享状态)
-- 配置:`<用户目录>\Documents\makehuman\v1py3\ai_mcp.cfg`(首次运行自动生成),键:`enabled / host / port / max_width / blender / converter / glb_out_root`
-- 日志:`makehuman.log` 搜关键字 `ai_mcp`
-- 离线单测:`plugin/offline_test.py`(桩 MakeHuman 模块 + 真实 TCP 往返,30 项)
+Why this exists: MakeHuman's parameters are real 3D morph targets and its built-in assets already fit every body. Driving them through MCP gives an agent a visual feedback loop — change modifiers in one batch, take a viewport screenshot, look at the result, adjust, then export a game-ready asset.
 
-## 安装
+## Requirements
 
-1. 把 `plugin/9_ai_mcp/` 整目录复制到 MakeHuman 安装目录的 `plugins\` 下
-   (Windows 默认:`C:\Program Files\makehuman-community\makehuman\plugins\`)
-2. 在 MCP 客户端(如 Claude Code)注册本服务器:
+| Component | Requirement | Needed for |
+|---|---|---|
+| OS | Windows 10/11 (officially supported) | installer, plugin, bridge |
+| MakeHuman | [MakeHuman Community 1.3.0](http://www.makehumancommunity.org/) Windows installer (bundles Python 3.7) | everything |
+| Python / [uv](https://docs.astral.sh/uv/) | uv (or Python 3.11+ and `pip`) | MCP server and CLI |
+| Blender | optional, tested with Blender 5.2 | `format="glb"` export only (FBX and OBJ do not need Blender) |
+
+The MakeHuman plugin must stay Python 3.7-compatible because MakeHuman embeds Python 3.7 and executes the plugin in-process. The MCP server itself requires Python 3.11+.
+
+## Quick start
+
+```powershell
+git clone https://github.com/Empty100527/makehuman-mcp.git
+cd makehuman-mcp
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+`install.ps1` is a thin wrapper around:
+
+```powershell
+uv run makehuman-mcp install
+```
+
+The installer is idempotent and does three things:
+
+1. **Deploys the plugin** — copies `plugin/9_ai_mcp/` (including the bundled FBX→GLB converter `fbx2glb_makehuman.py`) into `<MakeHuman>\makehuman\plugins\9_ai_mcp\`.
+2. **Patches MakeHuman's depth-buffer bug** — idempotently adds the missing `glEnable(GL_DEPTH_TEST)` / `glDepthMask(GL_TRUE)` to `drawBegin()` in `<MakeHuman>\makehuman\lib\glmodule.py` (after saving `glmodule.py.bak-ai-mcp` once). Already patched files are left alone. See [docs/makehuman-depth-patch.md](docs/makehuman-depth-patch.md).
+3. **Creates / migrates `ai_mcp.cfg`** — writes the MakeHuman user-data config with discovered paths while preserving valid user customisations.
+
+Useful installer flags:
+
+```powershell
+uv run makehuman-mcp install --dry-run                 # show what would change
+uv run makehuman-mcp install --makehuman-home "D:\Software\makehuman-community"
+```
+
+MakeHuman is usually installed under `Program Files`; run the install from an **Administrator** terminal (or pass `-MakeHumanHome` / `--makehuman-home` if auto-detection fails). MakeHuman install location discovery order: `MH_MAKEHUMAN_HOME` → Windows uninstall registry (`InstallLocation`) → common install folders.
+
+Then **restart MakeHuman** so the plugin loads, and check the installation:
+
+```powershell
+uv run makehuman-mcp doctor
+```
+
+`doctor` checks the MakeHuman install, deployed plugin version, depth patch, `ai_mcp.cfg`, converter, Blender and live bridge. It exits non-zero on failures; `--json` gives a machine-readable report; `--offline` skips the bridge ping.
+
+## Register the MCP server
+
+Any stdio MCP client works. Example for JSON-style clients (e.g. `.mcp.json` for Claude Code):
 
 ```json
 {
   "mcpServers": {
     "makehuman": {
       "command": "uv",
-      "args": ["--directory", "<本项目路径>", "run", "makehuman-mcp"]
+      "args": ["--directory", "<path-to-makehuman-mcp>", "run", "makehuman-mcp"]
     }
   }
 }
 ```
 
-- 导出的 GLB 落在 `<用户目录>\Documents\makehuman\v1py3\exports\<角色名>\` 下,可用 `ai_mcp.cfg` 的 `glb_out_root` 改
-- 改动插件后:改 `plugin/9_ai_mcp/` → 整目录复制到部署路径 → 重启 MakeHuman
-- 插件语法门禁:必须 py3.7 能编译(禁 walrus 等 3.8+ 语法),`python -m py_compile <文件>` 验证
+For Codex CLI (`~/.codex/config.toml`):
 
-## 工具清单(23 个)
+```toml
+[mcp_servers.makehuman]
+command = "uv"
+args = ["--directory", "<path-to-makehuman-mcp>", "run", "makehuman-mcp"]
+```
 
-状态:`mh_status` `mh_start_makehuman`(DETACHED 拉起 MakeHuman 并等桥就绪)
-捏脸:`mh_list_modifier_groups` `mh_list_modifiers(group/search/limit)` `mh_get_modifier` `mh_set_modifiers(values 批量,一次 applyAllTargets)` `mh_set_macro` `mh_reset_modifiers` `mh_symmetry`
-相机:`mh_camera(preset: front/back/left/right/top/bottom/face/reset,可叠加 zoom 等)` `mh_get_camera`
-截图:`mh_screenshot`(返回图片给 AI 直接看;`square=true` 人像特写)
-资产:`mh_list_assets` `mh_wear_asset` `mh_remove_asset` `mh_get_outfit`(type: hair/clothes/eyes/eyebrows/eyelashes/teeth/tongue/skin/pose)
-模型:`mh_save_model` `mh_load_model` `mh_list_models`
-导出:`mh_export(format: glb 走 Blender 管线约 30-60s / fbx / obj;glb 的 nc=true 额外出白膜,自动卸发脱衣导完穿回)`
-插件:`mh_list_plugins` `mh_load_plugin`
-逃生舱:`mh_run_python`(主线程执行,预注入 G/app/human/mh/gui3d/os/json/importlib/getpath)
+Running `makehuman-mcp` with **no arguments** starts the MCP server over stdio — existing client configs do not change in 0.2.0.
 
-### 取值域速记
+The server is lazy: it connects to MakeHuman (`127.0.0.1:12346`) on the first tool call. Start MakeHuman from its desktop shortcut or let the agent call `mh_start_makehuman`.
 
-- 宏 modifier 0..1:Age 0=1岁 / 0.5=25岁 / 1=90岁;Gender 0=女 1=男;Height/Weight/Muscle/Caucasian/African/Asian 均 0..1
-- 双侧滑条 -1..1(名字含 `-decr|incr`,负减小正增大);其余单侧滑条 0..1
-- modifier 全名 = `组名/名`(如 `head/head-age-decr|incr`),组名首段见 `mh_list_modifier_groups`
-- 相机:inclination 俯仰度(0 平视/90 顶视)、rotation 水平度(0 正面/180 背面)、zoom 0.25..15(1=全身)
-- face 预设用眼球代理几何当锚点(proxy 模型也稳),不再依赖 basemesh 顶点号
+## Configuration
 
-## 对 MakeHuman 本体的一个修复(重要)
+### Environment variables
 
-`<MakeHuman 安装目录>\makehuman\lib\glmodule.py` 的 `drawBegin()` 需要打一个 3 行补丁
-(打补丁前备份原文件,升级/重装 MakeHuman 后需重打):
+| Variable | Used by | Purpose |
+|---|---|---|
+| `MH_MAKEHUMAN_HOME` | MCP server, CLI | MakeHuman install directory (overrides auto-discovery) |
+| `MH_MCP_BLENDER` | MCP server, CLI, plugin | Path to `blender.exe` used for GLB export |
+| `MH_MCP_USER_DIR` | MCP server, CLI | MakeHuman user-data directory (default: `Documents\makehuman\v1py3`) |
+| `MH_MCP_DOCUMENTS_DIR` | MCP server, CLI | Override the Documents folder (redirected / OneDrive setups) |
+| `MH_MCP_HOST` / `MH_MCP_PORT` | MCP server | Bridge host/port (default `127.0.0.1` / `12346`) |
 
-**根因**:1.3.0 alpha 把 3D 视口从 QGLWidget 换成了 QOpenGLWidget(qtui.py `class Canvas(QtWidgets.QOpenGLWidget)`)。Qt 的 2D 绘制引擎与 3D 共享 GL 上下文,合成控件树后会把 `GL_DEPTH_TEST`/深度写入关掉;而 MH 只在 `OnInit()` 里开一次深度状态 → 从第二帧起整个 3D 场景**在没有深度测试的情况下绘制**,渲染优先级高的眼球/牙齿/舌头/头发(prio 5~50)全部盖到人体(prio 0)之上——表现为"眼珠牙舌透脸渲染""头发糊在脸上"(发丝实际在脸平面之后)。
+### `ai_mcp.cfg` (inside MakeHuman's user-data directory)
 
-**补丁**(`drawBegin` 每帧清屏后恢复状态):
+The plugin and installer share this JSON file. Missing keys fall back to the defaults below.
+
+| Key | Default | Notes |
+|---|---|---|
+| `enabled` | `true` | `false` disables the bridge on next MakeHuman start |
+| `host` / `port` | `127.0.0.1` / `12346` | bridge listen address |
+| `max_width` | `1280` | default screenshot width cap |
+| `blender` | auto-detected | empty or nonexistent → auto-detect (common install folders / PATH); `MH_MCP_BLENDER` wins |
+| `converter` | bundled `fbx2glb_makehuman.py` | empty or nonexistent → use the converter shipped next to the plugin |
+| `glb_out_root` | `<user data>\exports\ai_mcp` | GLB output root; files go to `<root>\<name>\<tag>\<tag>.glb` (`tag` is `c` or `nc`) |
+
+Restart MakeHuman after editing `ai_mcp.cfg` (the plugin reads it at startup). Changing the MCP server's environment only affects newly started server processes.
+
+## Tools (24)
+
+All tools are prefixed `mh_`. Existing tool names and signatures from 0.1.0 are unchanged; 0.2.0 adds `mh_doctor`.
+
+**Status & diagnostics**
+
+| Tool | What it does |
+|---|---|
+| `mh_status` | MakeHuman version, height, camera, current outfit, loaded plugins, bridge state |
+| `mh_start_makehuman` | Launch MakeHuman detached via auto-discovered install dir and wait for the bridge (10–40 s) |
+| `mh_doctor` | Read-only installation diagnosis: MakeHuman dir, plugin version, depth patch, `ai_mcp.cfg`, converter/Blender, bridge ping |
+
+**Modifiers (face / body)**
+
+| Tool | What it does |
+|---|---|
+| `mh_list_modifier_groups` | List modifier group names |
+| `mh_list_modifiers(group, search, limit)` | Browse sliders: name / label / current value / min / max |
+| `mh_get_modifier(name)` | One modifier's details and sibling slider names |
+| `mh_set_modifiers(values, apply)` | Batch-set `{"group/name": value}`; one mesh recompute per call; invalid names are reported in `errors` without aborting |
+| `mh_set_macro(gender, age, height, weight, muscle, ethnicity)` | Macro body shape (0..1 each); one recompute |
+| `mh_reset_modifiers(group, names, all)` | Reset modifiers to defaults |
+| `mh_symmetry(direction)` | Mirror facial/body modifiers left/right |
+
+Value ranges: macro sliders `0..1` (`Age`: 0 = 1 year, 0.5 ≈ 25 years, 1 = 90 years; `Gender`: 0 = female, 1 = male); two-sided sliders `-1..1` (names containing `-decr|incr`); other sliders `0..1`. Full names look like `head/head-oval` or `nose/nose-width1-decr|incr`.
+
+**Camera & screenshots**
+
+| Tool | What it does |
+|---|---|
+| `mh_camera(preset, inclination, rotation, zoom, position)` | Presets `front/back/left/right/top/bottom/face/full-body/reset`, plus fine tuning |
+| `mh_get_camera` | Current camera parameters |
+| `mh_screenshot(max_width, square, save_path)` | Capture the 3D viewport and return a PNG image to the model (the visual feedback loop) |
+
+`zoom` is `0.25..15` (`1` = full body). The face preset anchors on eye/head geometry. Screenshots require the MakeHuman window to be visible (not minimized) because the viewport is an OpenGL widget.
+
+**Assets & outfit**
+
+| Tool | What it does |
+|---|---|
+| `mh_list_assets(type)` | List assets for `hair/clothes/eyes/eyebrows/eyelashes/teeth/tongue/skin/pose` |
+| `mh_wear_asset(type, name, path)` | Wear an asset by name/substring or path; `clothes` can be layered |
+| `mh_remove_asset(type, name, all)` | Remove an asset / clear a slot / reset pose |
+| `mh_get_outfit` | Read the full current outfit |
+
+**Models**
+
+| Tool | What it does |
+|---|---|
+| `mh_save_model(name)` | Save current character as `.mhm` in the MakeHuman models folder |
+| `mh_load_model(name, path)` | Load an `.mhm` (restores modifiers, outfit and camera) |
+| `mh_list_models` | List `.mhm` files in the models folder |
+
+**Export**
+
+| Tool | What it does |
+|---|---|
+| `mh_export(format, name, nc, c, out_dir)` | `obj` (fast), `fbx` (binary, cm, feet on ground) or `glb` (FBX → headless Blender → GLB); `nc=true` exports a stripped "no clothes/hair" version for rigging/animation, `c=true` the dressed version |
+
+GLB output defaults to `<user data>\exports\ai_mcp\<name>\c\c.glb` and `...\nc\nc.glb`; `out_dir` overrides the root. `glb` needs Blender and takes roughly 10–60 s per file; `obj` and `fbx` do not need Blender.
+
+**Plugins & escape hatch**
+
+| Tool | What it does |
+|---|---|
+| `mh_list_plugins` | List plugins loaded by MakeHuman |
+| `mh_load_plugin(name)` | Load a plugin that is disabled in MakeHuman's `settings.ini` |
+| `mh_run_python(code, redraw)` | Run arbitrary Python in MakeHuman's main thread (escape hatch) with `G/app/human/mh/gui3d/os/json/importlib/getpath` pre-injected |
+
+> AI edits bypass MakeHuman's undo stack (Ctrl+Z cannot revert them). Save a model first or use `mh_reset_modifiers` / `mh_load_model` to go back.
+
+## Quickstart example
+
+The two screenshots at the top were produced by a real, reproducible run of [examples/quickstart/run_demo.py](examples/quickstart/run_demo.py) against MakeHuman Community 1.3.0 on Windows:
+
+```powershell
+# MakeHuman must be running with the 9_ai_mcp plugin loaded
+uv run python examples/quickstart/run_demo.py
+```
+
+The script creates an original character ("makehuman_mcp_demo") from scratch:
+
+1. `reset_modifiers(all=true)` → clean default human;
+2. `set_macro(gender=0, age=0.38, height=0.50, weight=0.42, muscle=0.40, ethnicity={asian:0.60, caucasian:0.40, african:0.0})`;
+3. `set_modifiers` — 7 face sliders in one batch (`head/head-oval`, `head/head-age-decr|incr`, `nose/nose-width1-decr|incr`, `nose/nose-scale-vert-decr|incr`, `mouth/mouth-scale-horiz-decr|incr`, `chin/chin-width-decr|incr`, `chin/chin-height-decr|incr`);
+4. `symmetry(left)`;
+5. outfit: `young_asian_female` skin, `high-poly` eyes, `ponytail01` hair, `female_casualsuit01` clothes, `shoes01`;
+6. `camera_preset(face)` → `screenshot(square=true)`; `camera_preset(full-body, zoom=1.15)` → quarter turn → screenshot;
+7. `save_model("makehuman_mcp_demo")` → copied to [examples/quickstart/demo_character.mhm](examples/quickstart/demo_character.mhm);
+8. `export_model(format="glb", name="makehuman_mcp_demo", c=true)` → 24.8 MB GLB in **7.2 s** using the bundled converter and the default output root.
+
+Committed artifacts: [demo_character.mhm](examples/quickstart/demo_character.mhm), [demo_face.png](examples/quickstart/demo_face.png), [demo_full_body.png](examples/quickstart/demo_full_body.png), [demo_manifest.json](examples/quickstart/demo_manifest.json). The 24.8 MB `demo_character.glb` is reproducible from the script and is attached to the **v0.2.0 GitHub Release** instead of bloating git history.
+
+A step-by-step write-up is in [docs/examples/quickstart.md](docs/examples/quickstart.md). The demo uses MakeHuman's bundled assets; their licenses remain with their authors.
+
+## The MakeHuman depth-buffer patch
+
+MakeHuman Community 1.3.0 alpha draws the 3D viewport with a `QOpenGLWidget`. Qt's 2D painting shares the GL context and leaves `GL_DEPTH_TEST` / depth writes disabled after compositing, so from the second frame onward the scene renders without depth testing: eyeballs, teeth, tongue and hair draw over the face. MakeHuman only enables depth once in `OnInit()`.
+
+The fix restores depth state at the start of every frame in `drawBegin()`:
+
 ```python
 glEnable(GL_DEPTH_TEST)
 glDepthMask(GL_TRUE)
 ```
-补丁原理与取证过程见仓库 `docs/` 与会话记录;重启 MakeHuman 后生效,几何数据(眼球/牙/舌位置)本来就正确,无需动任何模型。
 
-## 排障
+`makehuman-mcp install` applies this idempotently and backs up the original file. If MakeHuman is upgraded or reinstalled, re-run the installer. Manual steps, detection logic and rollback are documented in [docs/makehuman-depth-patch.md](docs/makehuman-depth-patch.md).
 
-| 症状 | 处理 |
+## Troubleshooting
+
+First stop: run `makehuman-mcp doctor` (CLI) or call the `mh_doctor` MCP tool. It reports exactly which piece is missing.
+
+| Symptom | Fix |
 |---|---|
-| 工具报"无法连接 MakeHuman AI 服务" | MH 未启动或插件没装:调 `mh_start_makehuman`,或手动启动;看 makehuman.log 搜 `ai_mcp` |
-| `AI MCP 端口 12346 被占用` | 改 `ai_mcp.cfg` 的 port,或关掉占端口的进程 |
-| 截图报"窗口已最小化" | 恢复 MakeHuman 窗口(QOpenGLWidget 最小化时 GL 不可用) |
-| 修改不进撤销栈 | AI 的 modifier 直改不走 Ctrl+Z;需要回退就重载 .mhm 或 reset_modifiers |
-| 重装/升级 MakeHuman 后透脸 bug 复发 | 重打上面的 drawBegin 补丁 |
+| Tools report the MakeHuman AI bridge cannot be reached | Start MakeHuman (or call `mh_start_makehuman`); run `makehuman-mcp install` if the plugin is missing; check `makehuman.log` for `ai_mcp` |
+| `makehuman-mcp install` says MakeHuman was not found | Install MakeHuman Community 1.3.0, set `MH_MAKEHUMAN_HOME`, or pass `--makehuman-home` |
+| Installer permission error | Run from an Administrator terminal (MakeHuman usually lives in `Program Files`) |
+| `uv` fails with "file in use" for `makehuman-mcp.exe` while updating | An MCP client is still running the old server. Run `install.ps1` (it reuses the existing environment), or close the client, run `uv sync`, then retry |
+| `AI MCP port 12346 is occupied` in `makehuman.log` | Change `port` in `ai_mcp.cfg` and set `MH_MCP_PORT` for the MCP server, or close the process using the port |
+| Screenshot fails with "window minimized" | Restore the MakeHuman window — the OpenGL viewport cannot be grabbed while minimized |
+| `depth patch is missing` / eyes and hair render over the face | Run `makehuman-mcp install` (or apply [docs/makehuman-depth-patch.md](docs/makehuman-depth-patch.md) manually), then restart MakeHuman |
+| GLB export fails with "找不到 Blender" / "Blender not found" | Install Blender, set `MH_MCP_BLENDER` or `ai_mcp.cfg` → `blender`; FBX/OBJ exports still work without it |
+| `converter` failure after upgrading from 0.1.0 | Re-run `makehuman-mcp install`; 0.2.0 ships `fbx2glb_makehuman.py` inside the plugin |
+| Edits cannot be undone with Ctrl+Z | Expected — AI edits bypass MakeHuman's undo stack; save a `.mhm` checkpoint or reset/reload |
+| Plugin version mismatch warning | Re-run `makehuman-mcp install` after updating the repo |
 
-## 开发
+Log location: `makehuman.log` in MakeHuman's user-data directory (search for `ai_mcp`).
 
-```bash
-cd <本项目路径>
-uv run pytest tests/ -q              # MCP 客户端协议单测(8 项)
-uv run python plugin/offline_test.py # 插件离线单测(30 项,需内嵌 py3.7)
-uv run python e2e_check.py           # 端到端(需 MakeHuman 在跑)
+## Security
+
+- The bridge listens on `127.0.0.1:12346` over plain TCP **without authentication**. Any local process that can reach the port can drive MakeHuman. Do not bind `host` to `0.0.0.0` on shared/untrusted machines.
+- `mh_run_python` executes arbitrary Python inside the MakeHuman process. Treat any MCP client connected to this server as fully trusted.
+- The installer modifies files inside the MakeHuman install directory (`plugins/9_ai_mcp/` and `lib/glmodule.py`, with a one-time backup `glmodule.py.bak-ai-mcp`).
+- Report vulnerabilities privately via GitHub Security Advisories. See [SECURITY.md](SECURITY.md).
+
+## Development
+
+```powershell
+git clone https://github.com/Empty100527/makehuman-mcp.git
+cd makehuman-mcp
+uv sync
+
+# MCP server / CLI unit tests (44 tests; mocks the bridge, no MakeHuman needed)
+uv run pytest tests -q
+
+# Plugin offline tests (39 checks) — run with MakeHuman's embedded Python 3.7
+& "<MakeHuman>\Python\python.exe" plugin\offline_test.py
+
+# End-to-end against a running MakeHuman (screenshots go to --out-dir or a temp dir)
+uv run python e2e_check.py --out-dir .\tmp_e2e
+
+# Reproduce the quickstart example artifacts
+uv run python examples/quickstart/run_demo.py
 ```
+
+CI (`.github/workflows/ci.yml`) runs the MCP tests on Ubuntu and Windows with Python 3.11/3.12, runs the plugin offline suite with the host Python and separately with Python 3.7, and compiles the plugin with Python 3.7 to enforce the embedded-runtime syntax limit. You can check the 3.7 syntax gate locally without MakeHuman:
+
+```powershell
+uv run pytest tests/test_plugin_syntax.py -q
+```
+
+Deploying plugin changes during development is just `uv run makehuman-mcp install`, then restart MakeHuman. See [CONTRIBUTING.md](CONTRIBUTING.md) for architecture notes, coding rules and the PR checklist, and [CHANGELOG.md](CHANGELOG.md) for release history.
+
+## Project layout
+
+```
+makehuman_mcp/                 MCP server + CLI (Python 3.11+)
+  __init__.py                  CLI entry: server (no args) | install | doctor | --version
+  tools.py                     24 MCP tools (mh_*)
+  client.py                    NDJSON-over-TCP client, lazy connect, timeouts, reconnect
+  discovery.py                 MakeHuman / Blender / user-data discovery + env overrides
+  installer.py                 plugin deployment, glmodule patch, ai_mcp.cfg migration
+  doctor.py                    local + live diagnosis (used by CLI doctor and mh_doctor)
+plugin/
+  9_ai_mcp/                    MakeHuman plugin (Python 3.7 stdlib only)
+    __init__.py, server.py     TCP server thread + main-thread dispatch
+    ops.py                     all ops (modifiers, assets, camera, export, ...)
+    state.py                   config + export path resolution
+    fbx2glb_makehuman.py       bundled Blender-side FBX -> GLB converter
+  offline_test.py              plugin offline test suite (39 checks, real TCP round trips)
+tests/                         pytest unit tests for server, CLI, discovery, installer, doctor
+examples/quickstart/           real demo script + generated model/screenshots/manifest
+skills/makehuman-mcp/          Agent Skill (SKILL.md) for Claude Code / Codex / Cursor
+docs/                          depth-patch write-up, quickstart walkthrough, roadmap, release notes
+install.ps1                    one-command Windows bootstrap
+```
+
+## Roadmap & contributing
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for where the project is heading (near-term: Windows reliability, installer edge cases, more real-world examples; longer-term: explore cross-platform support). Issues and PRs are welcome — especially reproducible bug reports with `makehuman-mcp doctor --json` output, real export failures and documentation fixes from actual use. Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a PR.
+
+## License
+
+[MIT](LICENSE) © 2026 Empty100527

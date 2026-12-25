@@ -1,0 +1,41 @@
+name: Feature request
+description: Suggest a new tool, workflow or improvement.
+title: "[Feature] "
+labels: []
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What character workflow are you trying to complete?
+      description: Describe the actual MakeHuman task, not only the API shape you have in mind.
+      placeholder: "I want the agent to create an expression sheet for ..."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would help?
+      description: A new MCP tool, a parameter on an existing tool, docs, an installer change...
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?
+      description: Current workaround, related tools, or MakeHuman features that already help.
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Modifiers / body / face
+        - Assets / outfit / pose
+        - Camera / screenshots
+        - Models / export (OBJ, FBX, GLB)
+        - Installer / doctor / Windows setup
+        - Docs / examples / skill
+        - Other
+    validations:
+      required: true

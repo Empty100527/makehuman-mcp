@@ -1,0 +1,51 @@
+name: Bug report
+description: Something broke while installing, connecting, modelling or exporting.
+title: "[Bug] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please run `makehuman-mcp doctor` (or the `mh_doctor` tool) first — its report usually pinpoints the failing layer. Remove personal paths if you prefer.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: "I called mh_export(format='glb') and got ..."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps / tool calls to reproduce
+      description: Include the MCP tool name and arguments, or the CLI command.
+      placeholder: |
+        1. makehuman-mcp install
+        2. restart MakeHuman
+        3. mh_export {"format": "glb", "name": "demo", "c": true}
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`makehuman-mcp doctor --json` or `mh_doctor` output"
+      render: json
+    validations:
+      required: false
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: makehuman-mcp version, MakeHuman version, Blender version (if GLB), Windows version, MCP client.
+      placeholder: "makehuman-mcp 0.2.0, MakeHuman Community 1.3.0, Blender 5.2, Windows 11, Claude Code"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / screenshots
+      description: Lines from `makehuman.log` containing `ai_mcp` (and any traceback shown by the tool).
+      render: text
+    validations:
+      required: false
