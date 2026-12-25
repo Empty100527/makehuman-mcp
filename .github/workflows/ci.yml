@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    name: MCP tests (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install package and test dependencies
+        run: python -m pip install -e . pytest numpy
+      - name: Run MCP unit tests
+        run: python -m pytest tests -q
+      - name: Run plugin offline tests with host Python
+        run: python plugin/offline_test.py
+
+  plugin-py37:
+    name: Plugin offline tests (Python 3.7, MakeHuman runtime)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.7"
+      - name: Install Python 3.7 compatible numpy
+        run: python -m pip install "numpy==1.21.6"
+      - name: Compile plugin with Python 3.7
+        run: python -m py_compile plugin/9_ai_mcp/*.py plugin/offline_test.py
+      - name: Run plugin offline tests
+        run: python plugin/offline_test.py
